@@ -246,8 +246,10 @@ namespace
 		return device.readLevel ( switchReplyTimeout );
 	}
 
-	// A grip rail streams standard reports on its own. A controller put in after the grip was plugged in sleeps until
-	// the USB handshake (0x80 0x02) and "USB only" (0x80 0x04) commands, an empty rail stays silent either way
+	// A grip rail streams standard reports on its own until the controller dozes off (freshly put in, or done charging).
+	// The Pro Controller USB start-up brings it back: status, handshake, baud rate, handshake, USB only, report mode 0x30
+	auto	gripPacketCounter = BYTE ( 0 );
+
 	std::optional<int> switchUsbLevel ( const wchar_t* interfacePath )
 	{
 		auto	device = SwitchDevice ( interfacePath );
@@ -255,12 +257,22 @@ namespace
 			return std::nullopt;
 
 		auto	level = device.readLevel ( switchStreamTimeout );
+
+		for ( const auto command : { BYTE ( 0x01 ), BYTE ( 0x02 ), BYTE ( 0x03 ), BYTE ( 0x02 ), BYTE ( 0x04 ) } )
+		{
+			if ( level )
+				return level;
+			if ( ! device.write ( std::array<BYTE, 64> { 0x80, command } ) )
+				return std::nullopt;
+			level = device.readLevel ( switchStreamTimeout );
+		}
+
 		if ( level )
 			return level;
 
-		for ( const auto command : { BYTE ( 0x02 ), BYTE ( 0x04 ) } )
-			if ( ! device.write ( std::array<BYTE, 64> { 0x80, command } ) )
-				return std::nullopt;
+		const auto	reportMode = std::array<BYTE, 64> { 0x01, BYTE ( gripPacketCounter++ & 0x0F ), 0x00, 0x01, 0x40, 0x40, 0x00, 0x01, 0x40, 0x40, 0x03, 0x30 };
+		if ( ! device.write ( reportMode ) )
+			return std::nullopt;
 
 		return device.readLevel ( switchReplyTimeout );
 	}
