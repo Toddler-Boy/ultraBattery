@@ -14,6 +14,7 @@ namespace battery
 	enum class Kind
 	{
 		keyboard,
+		numpad,
 		mouse,
 		gamepad,
 		other

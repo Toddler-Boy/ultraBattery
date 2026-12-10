@@ -123,13 +123,9 @@ namespace
 		return false;
 	}
 
-	// Container categories are "Input.Keyboard", "Input.Mouse", "Input.Gaming" and so on; nullopt = not an input device.
-	// Some gamepads report "Unknown", their HID game controller collection identifies them
-	std::optional<battery::Kind> inputKind ( DEVINST node )
+	// Container categories are "Input.Keyboard", "Input.Mouse", "Input.Gaming" and so on; nullopt = not an input device
+	std::optional<battery::Kind> categoryKind ( DEVINST node )
 	{
-		if ( hasDescendantWithHardwareId ( node, L"HID_DEVICE_SYSTEM_GAME", 2 ) )
-			return battery::Kind::gamepad;
-
 		auto	categories = std::array<wchar_t, 256> {};
 		if ( ! property ( node, DEVPKEY_DeviceContainer_Category, DEVPROP_TYPE_STRING_LIST, categories ) )
 			return std::nullopt;
@@ -147,6 +143,30 @@ namespace
 		}
 
 		return std::nullopt;
+	}
+
+	// Devices without a Bluetooth appearance report the category "Unknown", their HID collections identify them.
+	// Keyboards often carry a mouse collection too, so the keyboard one decides first
+	std::optional<battery::Kind> inputKind ( DEVINST node )
+	{
+		if ( hasDescendantWithHardwareId ( node, L"HID_DEVICE_SYSTEM_GAME", 2 ) )
+			return battery::Kind::gamepad;
+
+		if ( const auto kind = categoryKind ( node ) )
+			return kind;
+
+		if ( hasDescendantWithHardwareId ( node, L"HID_DEVICE_SYSTEM_KEYBOARD", 2 ) )
+			return battery::Kind::keyboard;
+		if ( hasDescendantWithHardwareId ( node, L"HID_DEVICE_SYSTEM_MOUSE", 2 ) )
+			return battery::Kind::mouse;
+
+		return std::nullopt;
+	}
+
+	// A numpad declares the same key range as a full keyboard, only its name tells them apart
+	bool isNumpadName ( const wchar_t* name )
+	{
+		return std::ranges::any_of ( std::array { L"Numpad", L"Num Pad", L"Keypad" }, [ & ] ( const wchar_t* part ) { return text::contains ( name, part ); } );
 	}
 
 	bool hidInterface ( const wchar_t* id, std::array<wchar_t, 512>& path )
@@ -510,7 +530,7 @@ void battery::scan ( Devices& devices )
 			if ( ! property ( node, DEVPKEY_Device_FriendlyName, DEVPROP_TYPE_STRING, device.name ) )
 				lstrcpynW ( device.name.data (), id, int ( device.name.size () ) );
 
-			device.kind = *kind;
+			device.kind = *kind == Kind::keyboard && isNumpadName ( device.name.data () ) ? Kind::numpad : *kind;
 			device.percent = *percent;
 		}
 	}

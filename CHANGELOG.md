@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.5.0 (2026-12-10)
+
+- Bluetooth keyboards and mice that don't report a device type are recognized (for example the 8BitDo Retro 18 Numpad)
+- Numpads get their own icon
+- A Joy-Con in the charging grip that dozed off is woken up, so its battery level shows again
+
 ## 1.4.0 (2026-10-28)
 
 - Battery level of Joy-Cons and NES controllers charging in a Joy-Con Charging Grip on USB, one icon per rail. Controllers put in or taken out show up within a few seconds

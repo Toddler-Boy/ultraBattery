@@ -91,6 +91,13 @@ namespace
 		Part { true, 352, 160, 416, 224, 16 },	Part { true, 448, 160, 512, 224, 16 },
 		Part { true, 160, 256, 416, 320, 16 } };
 
+	constexpr auto	numpadParts = std::array {
+		Part { false, 0, 0, 384, 480, 64 },
+		Part { true, 64, 64, 128, 128, 16 },	Part { true, 160, 64, 224, 128, 16 },	Part { true, 256, 64, 320, 128, 16 },
+		Part { true, 64, 160, 128, 224, 16 },	Part { true, 160, 160, 224, 224, 16 },	Part { true, 256, 160, 320, 224, 16 },
+		Part { true, 64, 256, 128, 320, 16 },	Part { true, 160, 256, 224, 320, 16 },	Part { true, 256, 256, 320, 320, 16 },
+		Part { true, 64, 352, 128, 416, 16 },	Part { true, 160, 352, 224, 416, 16 },	Part { true, 256, 352, 320, 416, 16 } };
+
 	constexpr auto	mouseParts = std::array {
 		Part { false, 0, 0, 384, 512, 160 },
 		Part { true, 168, 0, 216, 192, 0 },
@@ -109,6 +116,7 @@ namespace
 		switch ( kind )
 		{
 			case battery::Kind::keyboard:	return Design { 576, 384, keyboardParts, 1 };
+			case battery::Kind::numpad:		return Design { 384, 480, numpadParts };
 			case battery::Kind::mouse:		return Design { 384, 512, mouseParts };
 			case battery::Kind::gamepad:	return Design { 640, 384, gamepadParts };
 			case battery::Kind::other:		return std::nullopt;
