@@ -175,20 +175,14 @@ namespace
 											   ULONG ( path.size () - 1 ), CM_GET_DEVICE_INTERFACE_LIST_PRESENT ) == CR_SUCCESS && path[ 0 ] != 0;
 	}
 
-	// Nintendo Switch Pro Controller protocol (8BitDo controllers in Switch mode and the Joy-Con Charging Grip use it too)
-	constexpr auto	switchHardwareId = L"_VID&0002057E_PID&2009";
-	constexpr auto	switchReplyTimeout = ULONGLONG ( 1000 );
-	constexpr auto	switchStreamTimeout = ULONGLONG ( 100 );
-
-	auto	switchPacketCounter = BYTE ( 0 );
-
-	struct SwitchDevice
+	// A HID interface opened for a request and its reply
+	struct HidDevice
 	{
 		HANDLE		handle = INVALID_HANDLE_VALUE;
 		HANDLE		event = nullptr;
 		OVERLAPPED	overlapped = {};
 
-		explicit SwitchDevice ( const wchar_t* interfacePath )
+		explicit HidDevice ( const wchar_t* interfacePath )
 		{
 			handle = CreateFileW ( interfacePath, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr );
 			if ( handle == INVALID_HANDLE_VALUE )
@@ -198,7 +192,7 @@ namespace
 			overlapped.hEvent = event;
 		}
 
-		~SwitchDevice ()
+		~HidDevice ()
 		{
 			if ( event != nullptr )
 				CloseHandle ( event );
@@ -206,12 +200,12 @@ namespace
 				CloseHandle ( handle );
 		}
 
-		SwitchDevice ( const SwitchDevice& ) = delete;
-		SwitchDevice& operator= ( const SwitchDevice& ) = delete;
+		HidDevice ( const HidDevice& ) = delete;
+		HidDevice& operator= ( const HidDevice& ) = delete;
 
 		[[ nodiscard ]] bool isOpen () const { return handle != INVALID_HANDLE_VALUE; }
 
-		// USB wants exactly the output report length, Bluetooth 49 bytes
+		// USB wants exactly the output report length
 		template <size_t length>
 		bool write ( const std::array<BYTE, length>& report )
 		{
@@ -220,11 +214,10 @@ namespace
 				   || ( GetLastError () == ERROR_IO_PENDING && GetOverlappedResult ( handle, &overlapped, &transferred, TRUE ) != FALSE );
 		}
 
-		// Reply report 0x21 and standard report 0x30: byte 2 holds the level in its top three bits (0 empty .. 4 full)
-		std::optional<int> readLevel ( ULONGLONG timeout )
+		// parse ( report, length ) gives the level of a report that carries one
+		template <typename Parse>
+		std::optional<int> readLevel ( ULONGLONG timeout, Parse parse )
 		{
-			constexpr auto	percentForLevel = std::array { 0, 5, 30, 66, 100 };
-
 			auto		level = std::optional<int> {};
 			auto		report = std::array<BYTE, 512> {};
 			auto		transferred = DWORD ( 0 );
@@ -243,27 +236,45 @@ namespace
 					break;
 				}
 
-				if ( GetOverlappedResult ( handle, &overlapped, &transferred, FALSE ) != FALSE && transferred > 2 && ( report[ 0 ] == 0x21 || report[ 0 ] == 0x30 ) )
-					level = percentForLevel[ std::min ( report[ 2 ] >> 5, 4 ) ];
+				if ( GetOverlappedResult ( handle, &overlapped, &transferred, FALSE ) != FALSE )
+					level = parse ( report, transferred );
 			}
 
 			return level;
 		}
 	};
 
+	// Nintendo Switch Pro Controller protocol (8BitDo controllers in Switch mode and the Joy-Con Charging Grip use it too)
+	constexpr auto	switchHardwareId = L"_VID&0002057E_PID&2009";
+	constexpr auto	switchReplyTimeout = ULONGLONG ( 1000 );
+	constexpr auto	switchStreamTimeout = ULONGLONG ( 100 );
+
+	auto	switchPacketCounter = BYTE ( 0 );
+
+	// Reply report 0x21 and standard report 0x30: byte 2 holds the level in its top three bits (0 empty .. 4 full)
+	std::optional<int> switchLevel ( const std::array<BYTE, 512>& report, DWORD length )
+	{
+		constexpr auto	percentForLevel = std::array { 0, 5, 30, 66, 100 };
+
+		if ( length <= 2 || ( report[ 0 ] != 0x21 && report[ 0 ] != 0x30 ) )
+			return std::nullopt;
+
+		return percentForLevel[ std::min ( report[ 2 ] >> 5, 4 ) ];
+	}
+
 	// Over Bluetooth the level only arrives inside replies, so a harmless "request device info" subcommand gets one
 	std::optional<int> switchBluetoothLevel ( const wchar_t* interfacePath )
 	{
-		auto	device = SwitchDevice ( interfacePath );
+		auto	device = HidDevice ( interfacePath );
 		if ( ! device.isOpen () )
 			return std::nullopt;
 
-		// Output report 0x01: packet counter, neutral rumble, subcommand 0x02
+		// Output report 0x01: packet counter, neutral rumble, subcommand 0x02. Bluetooth wants 49 bytes
 		const auto	info = std::array<BYTE, 49> { 0x01, BYTE ( switchPacketCounter++ & 0x0F ), 0x00, 0x01, 0x40, 0x40, 0x00, 0x01, 0x40, 0x40, 0x02 };
 		if ( ! device.write ( info ) )
 			return std::nullopt;
 
-		return device.readLevel ( switchReplyTimeout );
+		return device.readLevel ( switchReplyTimeout, switchLevel );
 	}
 
 	// A grip rail streams standard reports on its own until the controller dozes off (freshly put in, or done charging).
@@ -272,11 +283,11 @@ namespace
 
 	std::optional<int> switchUsbLevel ( const wchar_t* interfacePath )
 	{
-		auto	device = SwitchDevice ( interfacePath );
+		auto	device = HidDevice ( interfacePath );
 		if ( ! device.isOpen () )
 			return std::nullopt;
 
-		auto	level = device.readLevel ( switchStreamTimeout );
+		auto	level = device.readLevel ( switchStreamTimeout, switchLevel );
 
 		for ( const auto command : { BYTE ( 0x01 ), BYTE ( 0x02 ), BYTE ( 0x03 ), BYTE ( 0x02 ), BYTE ( 0x04 ) } )
 		{
@@ -284,7 +295,7 @@ namespace
 				return level;
 			if ( ! device.write ( std::array<BYTE, 64> { 0x80, command } ) )
 				return std::nullopt;
-			level = device.readLevel ( switchStreamTimeout );
+			level = device.readLevel ( switchStreamTimeout, switchLevel );
 		}
 
 		if ( level )
@@ -294,7 +305,7 @@ namespace
 		if ( ! device.write ( reportMode ) )
 			return std::nullopt;
 
-		return device.readLevel ( switchReplyTimeout );
+		return device.readLevel ( switchReplyTimeout, switchLevel );
 	}
 
 	// The controller's HID interface shares the Bluetooth device's container
@@ -327,26 +338,47 @@ namespace
 		return std::nullopt;
 	}
 
-	// Each rail of the grip is its own HID interface, interface 1 is the left rail. Nothing tells when a controller
-	// goes in or out, so a thread polls the rails and posts changedMessage
-	constexpr auto	gripHardwareId = L"VID_057E&PID_200E&MI_0";
-	constexpr auto	gripPollMilliseconds = DWORD ( 2000 );
-	constexpr auto	railNames = std::array { L"Joy-Con Charging Grip, left", L"Joy-Con Charging Grip, right" };
+	// 8BitDo Ultimate 2 Wireless on its 2.4 GHz adapter: the adapter's vendor interface relays a command block to the
+	// controller. Command 0x0121 with 6 reply bytes asks for its status, the reply holds the percentage in byte 18
+	constexpr auto	adapterHardwareId = L"VID_2DC8&PID_310B&MI_02";
+	constexpr auto	adapterReplyTimeout = ULONGLONG ( 500 );
 
-	struct Rail
+	std::optional<int> adapterLevel ( const wchar_t* interfacePath )
+	{
+		auto	device = HidDevice ( interfacePath );
+		if ( ! device.isOpen () || ! device.write ( std::array<BYTE, 64> { 0x81, 0x04, 0x21, 0x01, 0x00, 0x00, 0x06 } ) )
+			return std::nullopt;
+
+		return device.readLevel ( adapterReplyTimeout, [] ( const std::array<BYTE, 512>& report, DWORD length ) -> std::optional<int>
+		{
+			if ( length <= 18 || report[ 0 ] != 0x02 || report[ 1 ] != 0x04 || report[ 4 ] != 0x21 || report[ 5 ] != 0x01 )
+				return std::nullopt;
+
+			return std::min ( int ( report[ 18 ] ), 100 );
+		} );
+	}
+
+	// Nothing tells when a controller goes into or out of a grip rail (each its own HID interface, interface 1 the left
+	// one) or when one on the adapter is switched on or off, so a thread polls these slots and posts changedMessage
+	constexpr auto	gripHardwareId = L"VID_057E&PID_200E&MI_0";
+	constexpr auto	slotPollMilliseconds = DWORD ( 2000 );
+	constexpr auto	slotNames = std::array { L"Joy-Con Charging Grip, left", L"Joy-Con Charging Grip, right", L"8BitDo Ultimate 2 Wireless" };
+	constexpr auto	adapterSlot = size_t ( 2 );
+
+	struct Slot
 	{
 		std::array<wchar_t, MAX_DEVICE_ID_LEN>	id;
 		int										percent;	// -1 = empty
 	};
 
-	auto	rails = std::array<Rail, railNames.size ()> {};
-	auto	railsLock = SRWLOCK {};
-	auto	gripWindow = HWND ( nullptr );
+	auto	slots = std::array<Slot, slotNames.size ()> {};
+	auto	slotsLock = SRWLOCK {};
+	auto	slotWindow = HWND ( nullptr );
 
-	void readRails ( std::array<Rail, railNames.size ()>& found )
+	void readSlots ( std::array<Slot, slotNames.size ()>& found )
 	{
-		for ( auto& rail : found )
-			rail.percent = -1;
+		for ( auto& slot : found )
+			slot.percent = -1;
 
 		const auto	list = IdList ( L"HID" );
 		if ( list.ids == nullptr )
@@ -354,64 +386,65 @@ namespace
 
 		for ( const auto* id = list.ids; *id != 0; id = text::next ( id ) )
 		{
-			if ( ! text::contains ( id, gripHardwareId ) )
+			const auto	isAdapter = text::contains ( id, adapterHardwareId );
+			if ( ! isAdapter && ! text::contains ( id, gripHardwareId ) )
 				continue;
 
 			auto	path = std::array<wchar_t, 512> {};
 			if ( ! hidInterface ( id, path ) )
 				continue;
 
-			const auto	percent = switchUsbLevel ( path.data () );
+			const auto	percent = isAdapter ? adapterLevel ( path.data () ) : switchUsbLevel ( path.data () );
 			if ( ! percent )
 				continue;
 
-			auto&	rail = found[ text::contains ( id, L"&MI_01" ) ? 0 : 1 ];
-			lstrcpynW ( rail.id.data (), id, int ( rail.id.size () ) );
-			rail.percent = *percent;
+			auto&	slot = found[ isAdapter ? adapterSlot : text::contains ( id, L"&MI_01" ) ? 0 : 1 ];
+			lstrcpynW ( slot.id.data (), id, int ( slot.id.size () ) );
+			slot.percent = *percent;
 		}
 	}
 
-	DWORD WINAPI pollGrip ( void* )
+	DWORD WINAPI pollSlots ( void* )
 	{
 		SetThreadPriority ( GetCurrentThread (), THREAD_PRIORITY_BELOW_NORMAL );
 
 		for ( ;; )
 		{
-			auto	found = std::array<Rail, railNames.size ()> {};
-			readRails ( found );
+			auto	found = std::array<Slot, slotNames.size ()> {};
+			readSlots ( found );
 
-			AcquireSRWLockExclusive ( &railsLock );
+			AcquireSRWLockExclusive ( &slotsLock );
 			auto	changed = false;
 			for ( auto index = size_t ( 0 ); index < found.size (); ++index )
-				changed |= found[ index ].percent != rails[ index ].percent || ! text::equals ( found[ index ].id.data (), rails[ index ].id.data () );
-			rails = found;
-			ReleaseSRWLockExclusive ( &railsLock );
+				changed |= found[ index ].percent != slots[ index ].percent || ! text::equals ( found[ index ].id.data (), slots[ index ].id.data () );
+			slots = found;
+			ReleaseSRWLockExclusive ( &slotsLock );
 
 			if ( changed )
-				PostMessageW ( gripWindow, battery::changedMessage, 0, 0 );
+				PostMessageW ( slotWindow, battery::changedMessage, 0, 0 );
 
-			Sleep ( gripPollMilliseconds );
+			Sleep ( slotPollMilliseconds );
 		}
 	}
 
-	void scanChargingGrip ( battery::Devices& devices )
+	void scanSlots ( battery::Devices& devices )
 	{
-		AcquireSRWLockShared ( &railsLock );
+		AcquireSRWLockShared ( &slotsLock );
 
-		for ( auto index = size_t ( 0 ); index < rails.size () && devices.count < battery::maxDevices; ++index )
+		for ( auto index = size_t ( 0 ); index < slots.size () && devices.count < battery::maxDevices; ++index )
 		{
-			const auto&	rail = rails[ index ];
-			if ( rail.percent < 0 )
+			const auto&	slot = slots[ index ];
+			if ( slot.percent < 0 )
 				continue;
 
 			auto&	device = devices.items[ devices.count++ ];
-			device.id = rail.id;
-			lstrcpynW ( device.name.data (), railNames[ index ], int ( device.name.size () ) );
+			device.id = slot.id;
+			lstrcpynW ( device.name.data (), slotNames[ index ], int ( device.name.size () ) );
 			device.kind = battery::Kind::gamepad;
-			device.percent = rail.percent;
+			device.percent = slot.percent;
 		}
 
-		ReleaseSRWLockShared ( &railsLock );
+		ReleaseSRWLockShared ( &slotsLock );
 	}
 
 	void unwatchRadio ()
@@ -460,8 +493,8 @@ void battery::watchConnections ( HWND window )
 
 	watchRadio ( window );
 
-	gripWindow = window;
-	CreateThread ( nullptr, 0, pollGrip, nullptr, 0, nullptr );
+	slotWindow = window;
+	CreateThread ( nullptr, 0, pollSlots, nullptr, 0, nullptr );
 }
 
 bool battery::onDeviceChange ( HWND window, WPARAM wParam, LPARAM lParam )
@@ -535,7 +568,7 @@ void battery::scan ( Devices& devices )
 		}
 	}
 
-	scanChargingGrip ( devices );
+	scanSlots ( devices );
 
 	std::ranges::sort ( devices.items.data (), devices.items.data () + devices.count,
 						[] ( const Device& a, const Device& b ) { return text::less ( a.name.data (), b.name.data () ); } );

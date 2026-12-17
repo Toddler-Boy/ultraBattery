@@ -39,18 +39,19 @@ namespace battery
 		[[ nodiscard ]] std::span<const Device> list () const { return { items.data (), size_t ( count ) }; }
 	};
 
-	// Posted to the window when a controller went into or came out of a charging grip rail; a scan has the new state right away
+	// Posted to the window when a controller went into or came out of a charging grip rail, or one on an 8BitDo adapter
+	// was switched on or off; a scan has the new state right away
 	constexpr auto	changedMessage = UINT ( WM_APP + 2 );
 
 	// window receives WM_DEVICECHANGE whenever a Bluetooth device connects or disconnects, a radio comes or goes, or a HID
-	// device is plugged in or out, and changedMessage for the charging grip
+	// device is plugged in or out, and changedMessage
 	void watchConnections ( HWND window );
 
 	// Feed WM_DEVICECHANGE here; true = the set of connected devices may have changed
 	[[ nodiscard ]] bool onDeviceChange ( HWND window, WPARAM wParam, LPARAM lParam );
 
-	// Connected Bluetooth input devices (keyboards, mice, gamepads) that report a battery level, plus the rails of a
-	// Joy-Con Charging Grip, sorted by name
+	// Connected Bluetooth input devices (keyboards, mice, gamepads) that report a battery level, the rails of a
+	// Joy-Con Charging Grip and a controller on an 8BitDo adapter, sorted by name
 	void scan ( Devices& devices );
 }
 //-----------------------------------------------------------------------------

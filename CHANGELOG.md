@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.0 (2026-12-17)
+
+- Battery level of the 8BitDo Ultimate 2 Wireless on its 2.4 GHz adapter, in percent. The controller shows up within a few seconds of being switched on
+
 ## 1.5.0 (2026-12-10)
 
 - Bluetooth keyboards and mice that don't report a device type are recognized (for example the 8BitDo Retro 18 Numpad)
