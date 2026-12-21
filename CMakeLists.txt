@@ -31,6 +31,6 @@ add_executable (ultraBattery WIN32
 	Source/GUI_BatteryIcon.h
 	Source/Main.cpp)
 
-target_compile_definitions (ultraBattery PRIVATE APP_VERSION="${VERSION}")
+target_compile_definitions (ultraBattery PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX APP_VERSION="${VERSION}")
 target_link_libraries (ultraBattery PRIVATE ultra-tiny bthprops cfgmgr32 shell32 gdi32)
 set_property (DIRECTORY PROPERTY VS_STARTUP_PROJECT ultraBattery)
