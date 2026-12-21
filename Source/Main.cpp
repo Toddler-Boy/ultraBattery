@@ -199,20 +199,8 @@ namespace
 			return;
 		}
 
-		if ( ! asked )
-			return;
-
-		auto	message = L"";
-		switch ( result )
-		{
-			case updater::Result::upToDate:			message = L"ultraBattery " APP_VERSION L" is the latest version.";										break;
-			case updater::Result::unreachable:		message = L"GitHub could not be reached.";																break;
-			case updater::Result::downloadFailed:	message = L"The new version could not be downloaded.";													break;
-			case updater::Result::replaceFailed:	message = L"The new version could not be put in place of ultraBattery.exe.";								break;
-			case updater::Result::installed:		break;
-		}
-
-		MessageBoxW ( window, message, L"ultraBattery", MB_OK | MB_SETFOREGROUND | ( result == updater::Result::upToDate ? MB_ICONINFORMATION : MB_ICONWARNING ) );
+		if ( asked )
+			updater::showResult ( result );
 	}
 
 	LRESULT CALLBACK windowProc ( HWND window, UINT message, WPARAM wParam, LPARAM lParam )
@@ -301,7 +289,7 @@ int appMain ()
 		return 1;
 
 	battery::watchConnections ( window );
-	updater::start ( { L"Toddler-Boy/ultraBattery", L"ultraBattery.exe", L"" APP_VERSION, L"Software\\ultraBattery", window, updateMessage } );
+	updater::start ( { L"Toddler-Boy/ultraBattery", L"ultraBattery.exe", L"ultraBattery", L"" APP_VERSION, window, updateMessage } );
 	refresh ( window, true );
 	SetTimer ( window, pollTimer, pollMilliseconds, nullptr );
 

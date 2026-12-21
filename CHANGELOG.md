@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.7.1 (2026-12-21)
+
+- Nothing new to see: the update check now shares its code with ultraSoundKeeper
+
 ## 1.7.0 (2026-12-21)
 
 - ultraBattery keeps itself up to date: once a day it checks GitHub for a new release, installs it and restarts. "Check for updates" in the right-click menu does it right away
