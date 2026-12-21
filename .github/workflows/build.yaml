@@ -14,6 +14,8 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          submodules: recursive
 
       # A mistyped tag or a missing changelog section would publish a wrong or empty release
       - name: Check tag matches VERSION and CHANGELOG

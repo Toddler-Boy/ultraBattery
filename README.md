@@ -15,7 +15,8 @@ Every connected device gets its own tray icon: the battery percentage on top, a 
 - Orange at 30% and below, red at 15% and below
 - Follows the light or dark taskbar theme and the display scaling
 - Optional start with Windows (right-click menu)
-- About 31 KB, no installer, no runtime, no settings files
+- Keeps itself up to date: checks GitHub once a day for a new release and installs it
+- About 43 KB, no installer, no runtime, no settings files
 
 ## Requirements
 
@@ -29,11 +30,11 @@ Run `ultraBattery.exe` from the folder you want to keep it in. On first launch i
 
 Windows 11 puts new tray icons into the overflow menu (^). Drag them onto the taskbar once and Windows remembers their place.
 
-Right-click any icon for Refresh, Start with Windows and Exit.
+Right-click any icon for Refresh, Start with Windows, Check for updates and Exit.
 
 ## Building
 
-Needs Visual Studio 2026 with the Clang toolset and CMake 4.2 or newer.
+Needs Visual Studio 2026 with the Clang toolset and CMake 4.2 or newer. Clone with `--recurse-submodules`, the shared base [ultra-tiny](https://github.com/Toddler-Boy/ultra-tiny) is a submodule.
 
 ```
 cmake --preset vs

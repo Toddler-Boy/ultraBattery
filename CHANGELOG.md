@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.7.0 (2026-12-21)
+
+- ultraBattery keeps itself up to date: once a day it checks GitHub for a new release, installs it and restarts. "Check for updates" in the right-click menu does it right away
+
 ## 1.6.0 (2026-12-17)
 
 - Battery level of the 8BitDo Ultimate 2 Wireless on its 2.4 GHz adapter, in percent. The controller shows up within a few seconds of being switched on

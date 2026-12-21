@@ -9,13 +9,16 @@
 #include "Autostart.h"
 #include "Battery.h"
 #include "GUI_BatteryIcon.h"
+#include "NoCrt.h"
 #include "Text.h"
+#include "Updater.h"
 
 //-----------------------------------------------------------------------------
 
 namespace
 {
 	constexpr auto	trayMessage = UINT ( WM_APP + 1 );
+	constexpr auto	updateMessage = UINT ( WM_APP + 3 );
 	constexpr auto	pollTimer = UINT ( 1 );
 	constexpr auto	pollMilliseconds = UINT ( 60 * 1000 );
 	constexpr auto	connectionTimer = UINT ( 2 );
@@ -23,6 +26,7 @@ namespace
 	constexpr auto	menuRefresh = UINT ( 1 );
 	constexpr auto	menuAutostart = UINT ( 2 );
 	constexpr auto	menuExit = UINT ( 3 );
+	constexpr auto	menuUpdate = UINT ( 4 );
 
 	struct TrayEntry
 	{
@@ -35,6 +39,7 @@ namespace
 	auto	entries = std::array<TrayEntry, battery::maxDevices> {};
 	auto	entryCount = 0;
 	auto	taskbarCreated = UINT ( 0 );
+	auto	singleInstance = HANDLE ( nullptr );
 
 	// Undocumented uxtheme exports, the only way to get a dark context menu
 	using SetPreferredAppModeFn = int ( WINAPI* ) ( int );	// 0 default, 1 allow dark, 2 force dark, 3 force light
@@ -164,6 +169,7 @@ namespace
 		AppendMenuW ( menu, MF_SEPARATOR, 0, nullptr );
 		AppendMenuW ( menu, MF_STRING, menuRefresh, L"Refresh" );
 		AppendMenuW ( menu, MF_STRING | ( autostart::isEnabled () ? MF_CHECKED : MF_UNCHECKED ), menuAutostart, L"Start with Windows" );
+		AppendMenuW ( menu, MF_STRING, menuUpdate, L"Check for updates" );
 		AppendMenuW ( menu, MF_SEPARATOR, 0, nullptr );
 		AppendMenuW ( menu, MF_STRING, menuExit, L"Exit" );
 
@@ -176,8 +182,37 @@ namespace
 			refresh ( window, true );
 		else if ( choice == menuAutostart )
 			autostart::setEnabled ( ! autostart::isEnabled () );
+		else if ( choice == menuUpdate )
+			updater::checkNow ();
 		else if ( choice == menuExit )
 			DestroyWindow ( window );
+	}
+
+	// The automatic check stays silent unless it installed something; a check from the menu always answers
+	void onUpdateChecked ( HWND window, updater::Result result, bool asked )
+	{
+		if ( result == updater::Result::installed )
+		{
+			CloseHandle ( singleInstance );
+			updater::restart ();
+			DestroyWindow ( window );
+			return;
+		}
+
+		if ( ! asked )
+			return;
+
+		auto	message = L"";
+		switch ( result )
+		{
+			case updater::Result::upToDate:			message = L"ultraBattery " APP_VERSION L" is the latest version.";										break;
+			case updater::Result::unreachable:		message = L"GitHub could not be reached.";																break;
+			case updater::Result::downloadFailed:	message = L"The new version could not be downloaded.";													break;
+			case updater::Result::replaceFailed:	message = L"The new version could not be put in place of ultraBattery.exe.";								break;
+			case updater::Result::installed:		break;
+		}
+
+		MessageBoxW ( window, message, L"ultraBattery", MB_OK | MB_SETFOREGROUND | ( result == updater::Result::upToDate ? MB_ICONINFORMATION : MB_ICONWARNING ) );
 	}
 
 	LRESULT CALLBACK windowProc ( HWND window, UINT message, WPARAM wParam, LPARAM lParam )
@@ -204,6 +239,10 @@ namespace
 
 			case battery::changedMessage:
 				refresh ( window, false );
+				return 0;
+
+			case updateMessage:
+				onUpdateChecked ( window, updater::Result ( wParam ), lParam != 0 );
 				return 0;
 
 			case WM_SETTINGCHANGE:
@@ -234,47 +273,42 @@ namespace
 
 		return DefWindowProcW ( window, message, wParam, lParam );
 	}
-
-	int run ()
-	{
-		CreateMutexW ( nullptr, FALSE, L"ultraBattery" );
-		if ( GetLastError () == ERROR_ALREADY_EXISTS )
-			return 0;
-
-		autostart::initialise ();
-		allowDarkMenus ();
-		SetProcessDpiAwarenessContext ( DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 );
-		taskbarCreated = RegisterWindowMessageW ( L"TaskbarCreated" );
-
-		const auto	instance = GetModuleHandleW ( nullptr );
-
-		auto	windowClass = WNDCLASSW {};
-		windowClass.lpfnWndProc = windowProc;
-		windowClass.hInstance = instance;
-		windowClass.lpszClassName = L"ultraBattery";
-		RegisterClassW ( &windowClass );
-
-		// A hidden top-level window, message-only windows miss the TaskbarCreated broadcast
-		const auto	window = CreateWindowExW ( 0, windowClass.lpszClassName, L"ultraBattery", WS_OVERLAPPED, 0, 0, 0, 0, nullptr, nullptr, instance, nullptr );
-		if ( window == nullptr )
-			return 1;
-
-		battery::watchConnections ( window );
-		refresh ( window, true );
-		SetTimer ( window, pollTimer, pollMilliseconds, nullptr );
-
-		auto	message = MSG {};
-		while ( GetMessageW ( &message, nullptr, 0, 0 ) > 0 )
-			DispatchMessageW ( &message );
-
-		return 0;
-	}
 }
 //-----------------------------------------------------------------------------
 
-// The linker's entry point (/ENTRY), there is no C runtime to call a WinMain
-extern "C" void entry ()
+int appMain ()
 {
-	ExitProcess ( UINT ( run () ) );
+	singleInstance = CreateMutexW ( nullptr, FALSE, L"ultraBattery" );
+	if ( GetLastError () == ERROR_ALREADY_EXISTS )
+		return 0;
+
+	autostart::initialize ( L"ultraBattery" );
+	allowDarkMenus ();
+	SetProcessDpiAwarenessContext ( DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 );
+	taskbarCreated = RegisterWindowMessageW ( L"TaskbarCreated" );
+
+	const auto	instance = GetModuleHandleW ( nullptr );
+
+	auto	windowClass = WNDCLASSW {};
+	windowClass.lpfnWndProc = windowProc;
+	windowClass.hInstance = instance;
+	windowClass.lpszClassName = L"ultraBattery";
+	RegisterClassW ( &windowClass );
+
+	// A hidden top-level window, message-only windows miss the TaskbarCreated broadcast
+	const auto	window = CreateWindowExW ( 0, windowClass.lpszClassName, L"ultraBattery", WS_OVERLAPPED, 0, 0, 0, 0, nullptr, nullptr, instance, nullptr );
+	if ( window == nullptr )
+		return 1;
+
+	battery::watchConnections ( window );
+	updater::start ( { L"Toddler-Boy/ultraBattery", L"ultraBattery.exe", L"" APP_VERSION, L"Software\\ultraBattery", window, updateMessage } );
+	refresh ( window, true );
+	SetTimer ( window, pollTimer, pollMilliseconds, nullptr );
+
+	auto	message = MSG {};
+	while ( GetMessageW ( &message, nullptr, 0, 0 ) > 0 )
+		DispatchMessageW ( &message );
+
+	return 0;
 }
 //-----------------------------------------------------------------------------
