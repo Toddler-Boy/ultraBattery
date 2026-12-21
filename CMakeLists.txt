@@ -22,6 +22,8 @@ set (CMAKE_CXX_STANDARD 23)
 set (CMAKE_CXX_STANDARD_REQUIRED ON)
 set (CMAKE_CXX_EXTENSIONS OFF)
 
+add_compile_options (/MP)
+
 add_subdirectory (Source/ultra-tiny)
 
 add_executable (ultraBattery WIN32
